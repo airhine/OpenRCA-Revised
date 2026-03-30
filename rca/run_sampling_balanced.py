@@ -19,7 +19,7 @@ import random
 import tiktoken
 tokenizer = tiktoken.encoding_for_model("gpt-4o")
 
-def cache_df_dict(dataset_name:str):
+def cache_df_dict(dataset_name:str, allowed_dates:set=None):
 
     df_dict = dict()
     
@@ -81,6 +81,9 @@ def cache_df_dict(dataset_name:str):
     for day_time in os.listdir(f"dataset/{dataset_path}/telemetry/"):
         if day_time == '.DS_Store':
                 continue
+        if allowed_dates and day_time not in allowed_dates:
+                logger.info(f"Skipping {day_time} (not in allowed_dates)")
+                continue
         if day_time not in df_dict:
             df_dict[day_time] = deepcopy(example_df_dict)
             
@@ -89,7 +92,8 @@ def cache_df_dict(dataset_name:str):
                 continue
             for fname in os.listdir(f"dataset/{dataset_path}/telemetry/{day_time}/{data_type}"):
                 t0 = time()
-                cur_df = pd.read_csv(f"dataset/{dataset_path}/telemetry/{day_time}/{data_type}/{fname}")
+                cur_df = pd.read_csv(f"dataset/{dataset_path}/telemetry/{day_time}/{data_type}/{fname}",
+                     dtype={"timestamp": float, "startTime": float})
                 t1 = time()
                 logger.debug(f"{round(t1-t0,1)} seconds for reading {fname}")
                 
@@ -102,7 +106,7 @@ def cache_df_dict(dataset_name:str):
                 else:
                     logger.error("There is no 'startTime' or 'timestamp' indicating the timestamp of the data entries")
                     raise IndexError
-                cur_df[col] = cur_df[col].apply(lambda x: int(x // 1000) if len(str(x)) == 13 else x)
+                cur_df[col] = cur_df[col].apply(lambda x: int(x // 1000) if x > 1e12 else int(x))
                 t2 = time()
                 logger.debug(f"{round(t2-t1, 1)} seconds for prerpocessing DataFrame")
                 if cur_df.empty:
@@ -319,7 +323,12 @@ def main(args):
     logger.info(f"Using dataset: {args.dataset}")
     logger.info(f"Using model: {configs['MODEL'].split('/')[-1]}")
     logger.info("Start caching dataframes ...")
-    df_dict, selected_kpi_len, cand = cache_df_dict(args.dataset)
+    if args.date_filter:
+        allowed_dates = set(args.date_filter)
+        logger.info(f"Caching only dates: {allowed_dates}")
+    else:
+        allowed_dates = None
+    df_dict, selected_kpi_len, cand = cache_df_dict(args.dataset, allowed_dates=allowed_dates)
     
     for idx, row in instruct_data.iterrows():
 
@@ -327,6 +336,10 @@ def main(args):
                 continue
         if idx > args.end_idx:
             break
+        date_time = gt_data.iloc[idx]["datetime"].split(" ")[0].replace("-","_")
+        if allowed_dates and date_time not in allowed_dates:
+            logger.info(f"Skipping idx {idx} (date {date_time} not in allowed_dates)")
+            continue
         
         instruction = row["instruction"]
         timestamp = gt_data.iloc[idx]["timestamp"].astype(int)
@@ -437,9 +450,9 @@ def main(args):
             except Exception as e:
                 logger.error(e)
                 continue
-            
-        scores = temp_scores
-        nums = temp_nums
+        if 'temp_scores' in locals():
+            scores = temp_scores
+            nums = temp_nums
 
     
                         
@@ -453,6 +466,7 @@ if __name__ == "__main__":
     parser.add_argument("--sample_interval", type=int, default=60)
     parser.add_argument("--mode", type=str, default="direct")
     parser.add_argument("--tag", type=str, default='lm')
+    parser.add_argument("--date_filter", type=str, nargs="+", default=None)
     
     args = parser.parse_args()
 

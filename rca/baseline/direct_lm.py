@@ -65,6 +65,11 @@ class DirectLM:
                     messages=prompt,
                 )
                 logger.debug(f"Raw Response:\n{response}")
+                import re
+                response = re.sub(r'```json\s*', '', response)
+                response = re.sub(r'```', '', response)
+                response = re.sub(r',\s*}', '}', response)
+                response = response.strip()
                 return response, prompt
             except Exception as e:
                 logger.error(e)

@@ -84,8 +84,8 @@ def get_chat_completion(messages, temperature=0.0):
         except Exception as e:
             print(e)
             if '429' in str(e):
-                print("Rate limit exceeded. Waiting for 1 second.")
-                time.sleep(1)
+                print("Rate limit exceeded. Waiting for 30 second.")
+                time.sleep(30)
                 continue
             else:
                 raise e

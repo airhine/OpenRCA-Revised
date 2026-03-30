@@ -14,7 +14,7 @@ from main.evaluate import evaluate
 from time import time
 from rca.api_router import configs
 
-def cache_df_dict(dataset_name:str):
+def cache_df_dict(dataset_name:str, allowed_dates:set=None):  # [수정] allowed_dates 추가
 
     df_dict = dict()
     
@@ -75,7 +75,11 @@ def cache_df_dict(dataset_name:str):
         
     for day_time in os.listdir(f"dataset/{dataset_path}/telemetry/"):
         if day_time == '.DS_Store':
-                continue
+            continue
+        # [수정] 날짜 필터
+        if allowed_dates and day_time not in allowed_dates:
+            logger.info(f"Skipping {day_time} (not in allowed_dates)")
+            continue
         if day_time not in df_dict:
             df_dict[day_time] = deepcopy(example_df_dict)
             
@@ -83,8 +87,15 @@ def cache_df_dict(dataset_name:str):
             if data_type == '.DS_Store':
                 continue
             for fname in os.listdir(f"dataset/{dataset_path}/telemetry/{day_time}/{data_type}"):
+                # [수정] .csv 파일만 읽기
+                if not fname.endswith(".csv"):
+                    continue
                 t0 = time()
-                cur_df = pd.read_csv(f"dataset/{dataset_path}/telemetry/{day_time}/{data_type}/{fname}")
+                # [수정] timestamp float으로 읽기
+                cur_df = pd.read_csv(
+                    f"dataset/{dataset_path}/telemetry/{day_time}/{data_type}/{fname}",
+                    dtype={"timestamp": float, "startTime": float}
+                )
                 t1 = time()
                 logger.debug(f"{round(t1-t0,1)} seconds for reading {fname}")
 
@@ -96,7 +107,8 @@ def cache_df_dict(dataset_name:str):
                 else:
                     logger.error("There is no 'startTime' or 'timestamp' indicating the timestamp of the data entries")
                     raise IndexError
-                cur_df[col] = cur_df[col].apply(lambda x: int(x // 1000) if len(str(x)) == 13 else x)
+                # [수정] 지수표기법 대응
+                cur_df[col] = cur_df[col].apply(lambda x: int(x // 1000) if x > 1e12 else int(x))
                 t2 = time()
                 logger.debug(f"{round(t2-t1, 1)} seconds for prerpocessing DataFrame")
                 if cur_df.empty:
@@ -301,7 +313,14 @@ def main(args):
     logger.info(f"Using dataset: {args.dataset}")
     logger.info(f"Using model: {configs['MODEL'].split('/')[-1]}")
     logger.info("Start caching dataframes ...")
-    df_dict, selected_kpi_dict, cand = cache_df_dict(args.dataset)
+
+    # [수정] date_filter 적용
+    if args.date_filter:
+        allowed_dates = set(args.date_filter)
+        logger.info(f"Caching only dates: {allowed_dates}")
+    else:
+        allowed_dates = None
+    df_dict, selected_kpi_dict, cand = cache_df_dict(args.dataset, allowed_dates=allowed_dates)
     
     selected_kpi = []
     for typ, ls in selected_kpi_dict.items():
@@ -311,13 +330,18 @@ def main(args):
     for idx, row in instruct_data.iterrows():
 
         if idx < args.start_idx:
-                continue
+            continue
         if idx > args.end_idx:
             break
+
+        # [수정] 날짜 필터로 스킵
+        date_time = gt_data.iloc[idx]["datetime"].split(" ")[0].replace("-","_")
+        if allowed_dates and date_time not in allowed_dates:
+            logger.info(f"Skipping idx {idx} (date {date_time} not in allowed_dates)")
+            continue
         
         instruction = row["instruction"]
         timestamp = gt_data.iloc[idx]["timestamp"].astype(int)
-        date_time = gt_data.iloc[idx]["datetime"].split(" ")[0].replace("-","_")
         task_index = row["task_index"]
         scoring_points = row["scoring_points"]
         task_id = int(task_index.split('_')[1])
@@ -413,8 +437,10 @@ def main(args):
                 logger.error(e)
                 continue
             
-        scores = temp_scores
-        nums = temp_nums
+        # [수정] temp_scores UnboundLocalError 버그 수정
+        if 'temp_scores' in locals():
+            scores = temp_scores
+            nums = temp_nums
 
     
                         
@@ -428,8 +454,8 @@ if __name__ == "__main__":
     parser.add_argument("--sample_interval", type=int, default=60)
     parser.add_argument("--mode", type=str, default="direct")
     parser.add_argument("--tag", type=str, default='lm')
+    parser.add_argument("--date_filter", type=str, nargs="+", default=None)  # [수정] date_filter 추가
     
     args = parser.parse_args()
 
     main(args)
-
